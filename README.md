@@ -333,6 +333,26 @@ Users are responsible for complying with applicable laws and terms of service wh
 
 ---
 
+## Virtual Phone Experience (Phases 13–17)
+
+| Area | Implemented | Notes & Limitations |
+|------|-------------|---------------------|
+| **Phase 13 — Real Host Permission Bridge** | Yes | Removed fake auto-grants in `VirtualPermissionManager`, `PackageManagerProxy`, `ActivityManagerProxy`, `SystemServiceProxyManager` AppOps, `VirtualEnvironmentHook`, and `VirtualEngine`. Flow: Guest Request → Rationale Dialog → Real OS Runtime Prompt / Settings Screen → Exact per-instance result. |
+| **Phase 14 — Virtual Android Phone Home UI** | Yes | Full-bleed configurable wallpaper (`Aurora`, `Horizon Dusk`, gradients), live status bar (time, real battery & connectivity, active profile badge), 4-column rounded icon grid with paging & folders, translucent dock, searchable App Drawer, long-press actions, icon-origin launch animation, and Recent Apps switcher. |
+| **Phase 15 — Controlled Device Profiles** | Yes | Verified catalog across 10 manufacturers (Samsung, Google Pixel, Motorola, OnePlus, Xiaomi, Redmi, POCO, OPPO, Vivo, Realme), custom profile editor, JSON import/export, per-instance persistence applied before guest `Application.onCreate()`. Restricted to `Build.*` / `Build.VERSION.*` compatibility fields. **Does NOT spoof IMEI, IMSI, phone number, SIM serial, MAC address, `Build.SERIAL`, attestation, or Play Integrity.** |
+| **Phase 16 — Instant Crash Detection & Logs** | Yes | Persistent rotated storage (`filesDir/virtual/diagnostics/crashes/`), sensitive secret/token redaction (`CrashLogBuffer`), root-cause classifier, `ApplicationExitInfo` historical exit inspection (API 30+), Instant Crash modal (View Report, Copy, Export, Restart, Home), and searchable Diagnostics dashboard. |
+| **Phase 17 — CI & Verification** | Build-verified | Android CI workflow updated with `testDebugUnitTest`. Full emulator/physical-device validation of guest APKs requires a real Android device or streaming emulator. |
+
+### Unsupported System / Signature Permissions
+
+Android prohibits non-root apps from holding or delegating privileged/signature permissions such as `READ_PRIVILEGED_PHONE_STATE`, `INSTALL_PACKAGES`, `DELETE_PACKAGES`, `WRITE_SECURE_SETTINGS`, `MODIFY_PHONE_STATE`, `READ_LOGS`, `DUMP`, `INTERACT_ACROSS_USERS(_FULL)`, `MANAGE_USERS`, `SYSTEM_CAMERA`, `CAPTURE_AUDIO_OUTPUT`, and `INJECT_EVENTS`. SecondSpace honestly reports these as **Unsupported (System-only)** instead of faking grants.
+
+### Physical Hardware Limitations
+
+A user-space virtual space cannot replace physical CPU architecture, core count, GPU hardware/drivers, Linux kernel version, SELinux policy, supported native ABIs, physical sensors, hardware-backed keystore attestation, or Google Play Integrity results.
+
+---
+
 ## License
 
 ```

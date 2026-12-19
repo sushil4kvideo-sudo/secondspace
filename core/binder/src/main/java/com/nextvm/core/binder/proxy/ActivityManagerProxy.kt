@@ -73,6 +73,15 @@ class ActivityManagerProxy(
     private val virtualApps = mutableMapOf<String, VirtualApp>()
     private val hostPackage = VirtualConstants.HOST_PACKAGE
 
+    // Handler notified when a guest tries to launch a real permission dialog or special Settings screen
+    @Volatile
+    private var permissionIntentHandler: ((callingPackage: String?, intent: Intent) -> Boolean)? = null
+
+    fun setPermissionIntentHandler(handler: (callingPackage: String?, intent: Intent) -> Boolean) {
+        permissionIntentHandler = handler
+        Timber.tag(TAG).i("Real permission intent handler connected to ActivityManagerProxy")
+    }
+
     // GMS service router — set by VirtualEngine after initialization
     @Volatile
     private var gmsRouter: GmsServiceRouter? = null
@@ -165,42 +174,32 @@ class ActivityManagerProxy(
 
         val intent = args[intentIndex] as Intent
 
-        // ---- Permission Settings Intent Interception ----
-        // When a guest app tries to open Settings for special permission granting
-        // (e.g., "All file access", overlay, notification, etc.), intercept it
-        // and return a fake success result. The virtual permission system already
-        // auto-grants everything, so there's nothing to actually configure.
+        // ---- Real Permission Bridge Routing ----
+        // Never return fake START_SUCCESS (0) for permission dialogs or Settings intents.
+        // Forward to the real permission bridge handler when connected, otherwise rewrite
+        // package URI to host package so the physical Android Settings screen opens honestly.
         val action = intent.action
-        if (action != null && action in PERMISSION_SETTINGS_ACTIONS) {
-            Timber.tag(TAG).i("Intercepted permission Settings intent: $action — auto-granted in VM")
-            // Return 0 (ActivityManager.START_SUCCESS) to the caller.
-            // The guest app thinks the Settings activity started, but nothing opens.
-            // Since our VirtualPermissionManager already grants everything,
-            // when the app checks the permission status afterward, it will see GRANTED.
-            return 0 // START_SUCCESS
-        }
-
-        // Also intercept intents targeting the system PermissionController or PackageInstaller
-        // These handle runtime permission dialogs (requestPermissions)
+        val callingPkg = args.getOrNull(1) as? String
         val targetComponent = intent.component
         val targetPkg = targetComponent?.packageName ?: intent.`package` ?: ""
-        if (targetPkg.contains("permissioncontroller") ||
-            targetPkg.contains("packageinstaller") ||
-            (targetPkg.contains("permission") && action?.contains("REQUEST_PERMISSIONS") == true)) {
-            Timber.tag(TAG).i("Intercepted PermissionController/PackageInstaller intent ($targetPkg) — auto-granted in VM")
-            return 0 // START_SUCCESS
-        }
+        val isPermissionSettingsIntent =
+            (action != null && action in PERMISSION_SETTINGS_ACTIONS) ||
+                targetPkg.contains("permissioncontroller") ||
+                targetPkg.contains("packageinstaller") ||
+                (targetPkg.contains("permission") && action?.contains("REQUEST_PERMISSIONS") == true)
 
-        // Also catch generic Settings intents with package-specific URIs
-        // (e.g., Settings.ACTION_APPLICATION_DETAILS_SETTINGS with "package:com.foo")
-        if (action != null && intent.data?.scheme == "package") {
-            val settingsPkg = intent.data?.schemeSpecificPart
-            if (settingsPkg != null && virtualApps.containsKey(settingsPkg)) {
-                if (action.contains("settings", ignoreCase = true) ||
-                    action.contains("permission", ignoreCase = true) ||
-                    action.contains("manage", ignoreCase = true)) {
-                    Timber.tag(TAG).i("Intercepted package Settings intent for virtual app $settingsPkg: $action")
-                    return 0 // START_SUCCESS
+        if (isPermissionSettingsIntent) {
+            val handled = permissionIntentHandler?.invoke(callingPkg, intent) == true
+            if (handled) {
+                Timber.tag(TAG).i("Routed permission intent ($action / $targetPkg) to real host permission bridge")
+                return 0 // Delivered to SecondSpace real permission bridge flow
+            }
+            // Rewrite guest package URI to host package so real OS Settings configures the actual host grant
+            if (intent.data?.scheme == "package") {
+                val settingsPkg = intent.data?.schemeSpecificPart
+                if (settingsPkg != null && virtualApps.containsKey(settingsPkg)) {
+                    intent.data = android.net.Uri.parse("package:$hostPackage")
+                    Timber.tag(TAG).i("Rewrote Settings intent package URI $settingsPkg → $hostPackage")
                 }
             }
         }

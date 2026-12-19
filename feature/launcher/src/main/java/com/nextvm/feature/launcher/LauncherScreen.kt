@@ -1,578 +1,386 @@
 package com.nextvm.feature.launcher
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nextvm.core.model.EngineStatus
 import com.nextvm.core.model.LauncherItem
-import com.nextvm.core.model.SystemApp
-import com.nextvm.core.model.SystemAppIcon
-import com.nextvm.core.model.VirtualApp
+import com.nextvm.core.model.WallpaperPreset
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Virtual Android Phone Home Screen — Phase 14 redesign.
+ *
+ * Full-bleed configurable wallpaper, live status bar (real battery & connectivity),
+ * clock widget, searchable pill, multi-page 4-column rounded icon grid with folders,
+ * bottom translucent dock, App Drawer sheet, and smooth icon-to-window launch overlay.
+ */
 @Composable
 fun LauncherScreen(
-    onNavigateToInstall: () -> Unit,
-    onNavigateToSettings: () -> Unit,
+    viewModel: LauncherViewModel = hiltViewModel(),
+    wallpaperDrawables: Map<WallpaperPreset, Int> = emptyMap(),
     onNavigateToRoute: (String) -> Unit = {},
-    viewModel: LauncherViewModel = hiltViewModel()
+    onNavigateToAppInfo: (String) -> Unit = {}
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 is LauncherEffect.ShowError -> snackbarHostState.showSnackbar(effect.message)
-                is LauncherEffect.AppLaunched -> snackbarHostState.showSnackbar("Launched ${effect.appName}")
                 is LauncherEffect.AppUninstalled -> snackbarHostState.showSnackbar("Uninstalled ${effect.appName}")
                 is LauncherEffect.NavigateToRoute -> onNavigateToRoute(effect.route)
+                is LauncherEffect.AppLaunched -> Unit
             }
         }
     }
 
-    // Show initialization screen while engine is starting up
-    if (uiState.engineStatus != EngineStatus.READY) {
-        InitializingScreen(status = uiState.engineStatus)
-        return
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        WallpaperBackground(
+            preset = state.wallpaperPreset,
+            wallpaperDrawables = wallpaperDrawables
+        )
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+        ) {
+            VirtualStatusBar(
+                activeProfileName = state.activeProfileName,
+                onProfileClick = { onNavigateToRoute("deviceprofiles") }
+            )
+
+            // Virtual Home Clock Widget
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                val timeBig = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
+                val dateSub = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date()) }
+                Text(
+                    text = timeBig,
+                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Light),
+                    color = Color.White
+                )
+                Text(
+                    text = "$dateSub • ${state.virtualAppCount} virtual apps",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.80f)
+                )
+            }
+
+            // Quick Search / App Drawer Trigger Pill
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(48.dp)
+                    .clickable { viewModel.onIntent(LauncherIntent.SetAppDrawerVisible(true)) }
+                    .testTag("home_search_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "NEXTVM",
-                            style = MaterialTheme.typography.titleLarge,
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Search virtual apps",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(20.dp)
                         )
-                        if (uiState.virtualAppCount > 0) {
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Search apps or open drawer…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clickable { onNavigateToRoute("appmanager") }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Install APK",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (state.engineStatus != EngineStatus.READY && state.homeEntries.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Starting SecondSpace…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            } else {
+                // Multi-page 4-column home grid (16 icons per page)
+                val pages = remember(state.homeEntries) {
+                    state.homeEntries.chunked(16).ifEmpty { listOf(emptyList()) }
+                }
+                val pagerState = rememberPagerState(pageCount = { pages.size })
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) { pageIndex ->
+                    val pageEntries = pages[pageIndex]
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        pageEntries.chunked(4).forEach { rowEntries ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                Text(
-                                    text = "${uiState.virtualAppCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                rowEntries.forEach { entry ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        when (entry) {
+                                            is HomeGridEntry.Single -> HomeAppTile(
+                                                item = entry.item,
+                                                onClick = {
+                                                    when (val item = entry.item) {
+                                                        is LauncherItem.Virtual -> viewModel.onIntent(LauncherIntent.LaunchApp(item.app))
+                                                        is LauncherItem.System -> viewModel.onIntent(LauncherIntent.LaunchSystemApp(item.systemApp.route))
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (entry.item is LauncherItem.Virtual) {
+                                                        viewModel.onIntent(LauncherIntent.ShowAppOptions(entry.item.app))
+                                                    }
+                                                }
+                                            )
+                                            is HomeGridEntry.Folder -> FolderTile(
+                                                folder = entry.folder,
+                                                members = entry.members,
+                                                onClick = { viewModel.onIntent(LauncherIntent.OpenFolder(entry.folder)) }
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(4 - rowEntries.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.onIntent(LauncherIntent.Refresh) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onNavigateToInstall,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Install", fontWeight = FontWeight.SemiBold) },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            when {
-                uiState.isLoading -> LoadingState()
-                uiState.error != null -> ErrorState(
-                    error = uiState.error!!,
-                    onRetry = { viewModel.onIntent(LauncherIntent.Refresh) }
-                )
-                uiState.launcherItems.isEmpty() -> EmptyState(onInstall = onNavigateToInstall)
-                else -> LauncherGrid(
-                    items = uiState.launcherItems,
-                    onVirtualAppClick = { viewModel.onIntent(LauncherIntent.LaunchApp(it)) },
-                    onVirtualAppLongClick = { viewModel.onIntent(LauncherIntent.ShowAppOptions(it)) },
-                    onUninstall = { viewModel.onIntent(LauncherIntent.UninstallApp(it)) },
-                    onSystemAppClick = { viewModel.onIntent(LauncherIntent.LaunchSystemApp(it.route)) }
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun LauncherGrid(
-    items: List<LauncherItem>,
-    onVirtualAppClick: (VirtualApp) -> Unit,
-    onVirtualAppLongClick: (VirtualApp) -> Unit,
-    onUninstall: (VirtualApp) -> Unit,
-    onSystemAppClick: (SystemApp) -> Unit
-) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 96.dp),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        itemsIndexed(
-            items,
-            key = { _, item ->
-                when (item) {
-                    is LauncherItem.Virtual -> item.app.instanceId
-                    is LauncherItem.System -> item.systemApp.id
-                }
-            }
-        ) { index, item ->
-            var visible by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                kotlinx.coroutines.delay(index * 40L)
-                visible = true
-            }
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.85f),
-            ) {
-                when (item) {
-                    is LauncherItem.Virtual -> AppGridItem(
-                        app = item.app,
-                        onClick = { onVirtualAppClick(item.app) },
-                        onLongClick = { onVirtualAppLongClick(item.app) },
-                        onUninstall = { onUninstall(item.app) }
-                    )
-                    is LauncherItem.System -> SystemAppGridItem(
-                        systemApp = item.systemApp,
-                        onClick = { onSystemAppClick(item.systemApp) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SystemAppGridItem(
-    systemApp: SystemApp,
-    onClick: () -> Unit
-) {
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Icon container with gradient background
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                val icon = when (systemApp.iconType) {
-                    SystemAppIcon.FILE_MANAGER -> Icons.Default.Folder
-                }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = systemApp.appName,
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = systemApp.appName,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun AppGridItem(
-    app: VirtualApp,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onUninstall: () -> Unit
-) {
-    var showMenu by remember { mutableStateOf(false) }
-
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = {
-                    showMenu = true
-                    onLongClick()
-                }
-            ),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Icon container
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (app.icon != null) {
-                    Image(
-                        bitmap = app.icon!!.toBitmap(128, 128).asImageBitmap(),
-                        contentDescription = app.appName,
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
-                    )
-                } else {
-                    Icon(
-                        Icons.Default.PhoneAndroid,
-                        contentDescription = app.appName,
-                        modifier = Modifier.size(32.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                 }
 
-                // Running indicator
-                if (app.isRunning) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-                    val pulseAlpha by infiniteTransition.animateFloat(
-                        initialValue = 0.5f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            tween(600, easing = FastOutSlowInEasing),
-                            RepeatMode.Reverse
-                        ),
-                        label = "pulseAlpha"
-                    )
-                    Box(
+                // Page Indicator Dots
+                if (pages.size > 1) {
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = pulseAlpha))
-                    )
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(pages.size) { idx ->
+                            val selected = pagerState.currentPage == idx
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .size(if (selected) 8.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (selected) 0.95f else 0.35f))
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = app.appName,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Context menu
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Uninstall") },
-                    onClick = {
-                        showMenu = false
-                        onUninstall()
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoadingState() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(48.dp)
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                "Loading apps...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun ErrorState(error: String, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(80.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.errorContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Default.ErrorOutline,
-                contentDescription = null,
-                modifier = Modifier.size(40.dp),
-                tint = MaterialTheme.colorScheme.error
-            )
-        }
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = "Something went wrong",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onRetry,
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Retry")
-        }
-    }
-}
-
-@Composable
-private fun EmptyState(onInstall: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "emptyFloat")
-    val offsetY by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = -10f,
-        animationSpec = infiniteRepeatable(
-            tween(1800, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "floatAnim"
-    )
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(y = offsetY.dp)
-                .size(120.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Default.CloudDownload,
-                contentDescription = null,
-                modifier = Modifier.size(52.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        Text(
-            text = "No Virtual Apps Yet",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Install an APK to run apps inside\nyour secure virtual sandbox.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            lineHeight = 22.sp
-        )
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Button(
-            onClick = onInstall,
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("Install APK", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-/**
- * Initialization screen shown while the virtual engine is starting up.
- * Displayed while all engine subsystems are being initialized.
- */
-@Composable
-private fun InitializingScreen(status: EngineStatus) {
-    val infiniteTransition = rememberInfiniteTransition(label = "init-pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(64.dp)
-        ) {
-            // Animated logo
-            Box(
+            // Translucent Bottom Dock
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = Color.White.copy(alpha = 0.16f),
                 modifier = Modifier
-                    .size(120.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("home_bottom_dock")
             ) {
-                Icon(
-                    Icons.Rounded.Widgets,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha),
-                    modifier = Modifier.size(56.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.dockItems.take(4).forEach { dockItem ->
+                        HomeAppTile(
+                            item = dockItem,
+                            showLabel = false,
+                            iconSize = 52.dp,
+                            onClick = {
+                                when (dockItem) {
+                                    is LauncherItem.Virtual -> viewModel.onIntent(LauncherIntent.LaunchApp(dockItem.app))
+                                    is LauncherItem.System -> {
+                                        if (dockItem.systemApp.id == "sys:apps") {
+                                            viewModel.onIntent(LauncherIntent.SetAppDrawerVisible(true))
+                                        } else {
+                                            viewModel.onIntent(LauncherIntent.LaunchSystemApp(dockItem.systemApp.route))
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
+        }
 
-            Spacer(modifier = Modifier.height(36.dp))
+        // Snackbar Host
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 96.dp)
+        )
 
-            Text(
-                text = "NEXTVM",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = when (status) {
-                    EngineStatus.NOT_INITIALIZED -> "Starting up..."
-                    EngineStatus.INITIALIZING -> "Setting up virtual environment..."
-                    EngineStatus.ERROR -> "Initialization failed"
-                    EngineStatus.READY -> "Ready"
+        // Expanded Folder Modal
+        val activeFolder = state.openFolder
+        if (activeFolder != null) {
+            val members = activeFolder.itemIds.mapNotNull { id -> state.allItems.firstOrNull { it.id == id } }
+            ExpandedFolderDialog(
+                folder = activeFolder,
+                members = members,
+                onDismiss = { viewModel.onIntent(LauncherIntent.OpenFolder(null)) },
+                onLaunchItem = { item ->
+                    when (item) {
+                        is LauncherItem.Virtual -> viewModel.onIntent(LauncherIntent.LaunchApp(item.app))
+                        is LauncherItem.System -> viewModel.onIntent(LauncherIntent.LaunchSystemApp(item.systemApp.route))
+                    }
                 },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                onRemoveFromFolder = { itemId ->
+                    viewModel.onIntent(LauncherIntent.RemoveFromFolder(itemId, activeFolder.id))
+                }
             )
+        }
 
-            if (status != EngineStatus.ERROR) {
-                Spacer(modifier = Modifier.height(32.dp))
+        // Long-Press App Options Sheet
+        val selected = state.selectedApp
+        if (selected != null) {
+            VirtualAppOptionsSheet(
+                app = selected,
+                onDismiss = { viewModel.onIntent(LauncherIntent.ShowAppOptions(null)) },
+                onOpen = { viewModel.onIntent(LauncherIntent.LaunchApp(selected)) },
+                onAppInfo = { onNavigateToAppInfo(selected.instanceId) },
+                onDeviceProfile = { onNavigateToRoute("deviceprofiles") },
+                onPermissions = { onNavigateToRoute("permissions") },
+                onMoveLeft = { viewModel.onIntent(LauncherIntent.MoveItem(selected.instanceId, -1)) },
+                onMoveRight = { viewModel.onIntent(LauncherIntent.MoveItem(selected.instanceId, 1)) },
+                onAddToFolder = { folderName ->
+                    viewModel.onIntent(LauncherIntent.AddToFolder(selected.instanceId, folderName))
+                },
+                onRemoveFromHome = { viewModel.onIntent(LauncherIntent.RemoveFromHome(selected.instanceId)) },
+                onUninstall = { viewModel.onIntent(LauncherIntent.UninstallApp(selected)) }
+            )
+        }
 
-                CircularProgressIndicator(
-                    modifier = Modifier.size(48.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 3.dp,
-                    trackColor = MaterialTheme.colorScheme.primaryContainer,
-                )
+        // Searchable App Drawer Sheet
+        if (state.showAppDrawer) {
+            AppDrawerSheet(
+                allItems = state.allItems,
+                onDismiss = { viewModel.onIntent(LauncherIntent.SetAppDrawerVisible(false)) },
+                onItemClick = { item ->
+                    when (item) {
+                        is LauncherItem.Virtual -> viewModel.onIntent(LauncherIntent.LaunchApp(item.app))
+                        is LauncherItem.System -> viewModel.onIntent(LauncherIntent.LaunchSystemApp(item.systemApp.route))
+                    }
+                },
+                onItemLongClick = { app -> viewModel.onIntent(LauncherIntent.ShowAppOptions(app)) },
+                onInstallApkClick = { onNavigateToRoute("appmanager") }
+            )
+        }
 
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = "Configuring sandbox & connecting services",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center
-                )
-            }
+        // Smooth Icon-to-Window Launch Transition Overlay
+        val launching = state.launchingApp
+        if (launching != null) {
+            LaunchTransitionOverlay(
+                app = launching,
+                onAnimationComplete = {
+                    viewModel.onIntent(LauncherIntent.CompleteLaunchAnimation(launching))
+                }
+            )
         }
     }
 }

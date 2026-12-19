@@ -81,6 +81,15 @@ class SystemServiceProxyManager @Inject constructor() {
     @Volatile
     internal var gmsRouter: com.nextvm.core.model.GmsServiceRouter? = null
 
+    // Real host-backed AppOps mode checker (returns AppOpsManager.MODE_* or null to delegate)
+    @Volatile
+    internal var appOpPermissionChecker: ((op: Int, packageName: String?) -> Int?)? = null
+
+    fun setAppOpPermissionChecker(checker: (op: Int, packageName: String?) -> Int?) {
+        appOpPermissionChecker = checker
+        Timber.tag(TAG).i("Real AppOps permission checker connected to SystemServiceProxyManager")
+    }
+
     /**
      * Set the GMS router to enable per-instance Google account isolation.
      * Called by VirtualEngine after GMS manager is initialized.
@@ -2781,45 +2790,40 @@ internal class JobSchedulerProxyHandler(
                         "checkOperationRaw",
                         "checkOp",
                         "checkOpNoThrow",
-                        "checkOpRaw" -> {
-                            // Return MODE_ALLOWED (0) for ALL operations in the VM
-                            Timber.tag(TAG).d("AppOps.${method.name} → MODE_ALLOWED (auto-grant)")
-                            return 0 // AppOpsManager.MODE_ALLOWED
-                        }
-
-                        // noteOperation / noteOp — record an op and return mode
+                        "checkOpRaw",
                         "noteOperation",
                         "noteOp",
-                        "noteOpNoThrow" -> {
-                            Timber.tag(TAG).d("AppOps.${method.name} → MODE_ALLOWED (auto-grant)")
-                            return 0 // AppOpsManager.MODE_ALLOWED
-                        }
-
-                        // startOperation / startOp — long-running ops
+                        "noteOpNoThrow",
                         "startOperation",
                         "startOp",
-                        "startOpNoThrow" -> {
-                            Timber.tag(TAG).d("AppOps.${method.name} → MODE_ALLOWED (auto-grant)")
-                            return 0 // AppOpsManager.MODE_ALLOWED
-                        }
-
-                        // checkPackage — verify package owns UID (always pass for virtual apps)
-                        "checkPackage" -> {
-                            return null // No-op, no exception = success
-                        }
-
-                        // noteProxyOperation — proxy ops from guest context
-                        "noteProxyOperation",
-                        "noteProxyOpNoThrow" -> {
-                            return 0 // MODE_ALLOWED
-                        }
-
-                        // unsafeCheckOp — new API 30+ check
+                        "startOpNoThrow",
                         "unsafeCheckOp",
                         "unsafeCheckOpNoThrow",
                         "unsafeCheckOpRaw",
                         "unsafeCheckOpRawNoThrow" -> {
-                            return 0 // MODE_ALLOWED
+                            val opCode = args?.firstOrNull { it is Int } as? Int
+                            val pkg = args?.firstOrNull { it is String } as? String
+                            val checker = appOpPermissionChecker
+                            if (opCode != null && checker != null) {
+                                val realMode = checker(opCode, pkg)
+                                if (realMode != null) {
+                                    return realMode
+                                }
+                            }
+                            return try { invokeOriginal(method, args) } catch (_: Exception) { 1 /* MODE_IGNORED */ }
+                        }
+
+                        // checkPackage — verify package owns UID (pass through for registered virtual packages)
+                        "checkPackage" -> {
+                            val pkg = args?.getOrNull(1) as? String
+                            return if (pkg != null && pkg in virtualPackages) null
+                            else try { invokeOriginal(method, args) } catch (_: Exception) { null }
+                        }
+
+                        // noteProxyOperation — delegate to real AppOps
+                        "noteProxyOperation",
+                        "noteProxyOpNoThrow" -> {
+                            return try { invokeOriginal(method, args) } catch (_: Exception) { 1 /* MODE_IGNORED */ }
                         }
 
                         // setMode — guest app trying to change its own AppOps (no-op in VM)

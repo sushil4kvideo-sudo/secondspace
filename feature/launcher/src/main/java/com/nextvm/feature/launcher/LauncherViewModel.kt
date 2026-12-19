@@ -3,11 +3,14 @@ package com.nextvm.feature.launcher
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nextvm.core.model.EngineStatus
+import com.nextvm.core.model.LauncherFolder
 import com.nextvm.core.model.LauncherItem
 import com.nextvm.core.model.SystemApp
 import com.nextvm.core.model.SystemAppIcon
 import com.nextvm.core.model.VirtualApp
+import com.nextvm.core.model.VirtualHomeLayout
 import com.nextvm.core.model.VmResult
+import com.nextvm.core.model.WallpaperPreset
 import com.nextvm.core.virtualization.engine.VirtualEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,31 +19,44 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 
-// ============================================================
-// MVI CONTRACT
-// ============================================================
-
 data class LauncherUiState(
     val isLoading: Boolean = true,
     val engineStatus: EngineStatus = EngineStatus.NOT_INITIALIZED,
-    val launcherItems: List<LauncherItem> = emptyList(),
+    val allItems: List<LauncherItem> = emptyList(),
+    val homeEntries: List<HomeGridEntry> = emptyList(),
+    val dockItems: List<LauncherItem> = emptyList(),
+    val wallpaperPreset: WallpaperPreset = WallpaperPreset.AURORA,
+    val activeProfileName: String = "Host Original",
+    val runningCount: Int = 0,
     val error: String? = null,
-    val selectedApp: VirtualApp? = null
+    val selectedApp: VirtualApp? = null,
+    val launchingApp: VirtualApp? = null,
+    val openFolder: LauncherFolder? = null,
+    val showAppDrawer: Boolean = false
 ) {
-    val virtualAppCount: Int get() = launcherItems.count { it is LauncherItem.Virtual }
+    val virtualAppCount: Int get() = allItems.count { it is LauncherItem.Virtual }
 }
 
 sealed class LauncherIntent {
     data object Refresh : LauncherIntent()
     data class LaunchApp(val app: VirtualApp) : LauncherIntent()
+    data class CompleteLaunchAnimation(val app: VirtualApp) : LauncherIntent()
     data class LaunchSystemApp(val route: String) : LauncherIntent()
-    data class ShowAppOptions(val app: VirtualApp) : LauncherIntent()
+    data class ShowAppOptions(val app: VirtualApp?) : LauncherIntent()
     data class UninstallApp(val app: VirtualApp) : LauncherIntent()
+    data class RemoveFromHome(val itemId: String) : LauncherIntent()
+    data class MoveItem(val itemId: String, val delta: Int) : LauncherIntent()
+    data class AddToFolder(val itemId: String, val folderName: String) : LauncherIntent()
+    data class RemoveFromFolder(val itemId: String, val folderId: String) : LauncherIntent()
+    data class OpenFolder(val folder: LauncherFolder?) : LauncherIntent()
+    data class SetAppDrawerVisible(val visible: Boolean) : LauncherIntent()
+    data class SetWallpaper(val preset: WallpaperPreset) : LauncherIntent()
 }
 
 sealed class LauncherEffect {
@@ -50,10 +66,6 @@ sealed class LauncherEffect {
     data class NavigateToRoute(val route: String) : LauncherEffect()
 }
 
-// ============================================================
-// VIEWMODEL
-// ============================================================
-
 @HiltViewModel
 class LauncherViewModel @Inject constructor(
     private val engine: VirtualEngine
@@ -62,10 +74,46 @@ class LauncherViewModel @Inject constructor(
     companion object {
         val SYSTEM_APPS = listOf(
             SystemApp(
-                id = "com.nextvm.filemanager",
+                id = "sys:apps",
+                appName = "Apps",
+                route = "appmanager",
+                iconType = SystemAppIcon.APP_MANAGER
+            ),
+            SystemApp(
+                id = "sys:files",
                 appName = "Files",
                 route = "filemanager",
                 iconType = SystemAppIcon.FILE_MANAGER
+            ),
+            SystemApp(
+                id = "sys:recent",
+                appName = "Recent",
+                route = "recent",
+                iconType = SystemAppIcon.RECENT_APPS
+            ),
+            SystemApp(
+                id = "sys:settings",
+                appName = "Settings",
+                route = "settings",
+                iconType = SystemAppIcon.SETTINGS
+            ),
+            SystemApp(
+                id = "sys:profiles",
+                appName = "Device",
+                route = "deviceprofiles",
+                iconType = SystemAppIcon.DEVICE_PROFILES
+            ),
+            SystemApp(
+                id = "sys:permissions",
+                appName = "Permissions",
+                route = "permissions",
+                iconType = SystemAppIcon.PERMISSIONS
+            ),
+            SystemApp(
+                id = "sys:diagnostics",
+                appName = "Diagnostics",
+                route = "diagnostics",
+                iconType = SystemAppIcon.DIAGNOSTICS
             )
         )
     }
@@ -77,26 +125,44 @@ class LauncherViewModel @Inject constructor(
     val effects: SharedFlow<LauncherEffect> = _effects.asSharedFlow()
 
     init {
-        // Observe engine initialization status.
-        // Shows initialization screen until engine is READY.
         viewModelScope.launch {
             engine.status.collect { status ->
                 _uiState.update { it.copy(engineStatus = status) }
-                Timber.tag("LauncherVM").d("Engine status: $status")
             }
         }
 
-        // Observe the engine's installed apps StateFlow.
-        // This automatically updates the launcher grid whenever:
-        //   - A new app is installed (from AppManager or any other source)
-        //   - An app is uninstalled
-        //   - An app's running state changes
-        // No manual refresh needed.
         viewModelScope.launch {
-            engine.installedApps.collect { apps ->
-                val items = buildLauncherItems(apps)
-                _uiState.update { it.copy(isLoading = false, launcherItems = items, error = null) }
-                Timber.tag("LauncherVM").d("Apps updated: ${apps.size} virtual apps")
+            combine(
+                engine.installedApps,
+                engine.homeLayoutRepository.layout,
+                engine.deviceProfileRepository.defaultProfileId
+            ) { apps, layout, _ ->
+                Triple(apps, layout, engine.deviceProfileRepository.getDefaultProfile().name)
+            }.collect { (apps, layout, profileName) ->
+                val allItems = SYSTEM_APPS.map { LauncherItem.System(it) } +
+                    apps.map { LauncherItem.Virtual(it) }
+                val homeEntries = buildHomeEntries(allItems, layout)
+                val dockItems = layout.dockItemIds
+                    .mapNotNull { id -> allItems.firstOrNull { it.id == id } }
+                    .ifEmpty { SYSTEM_APPS.take(4).map { LauncherItem.System(it) } }
+                val wallpaper = WallpaperPreset.fromId(layout.wallpaperId)
+
+                _uiState.update { current ->
+                    val updatedFolder = current.openFolder?.let { f ->
+                        layout.folders.firstOrNull { it.id == f.id }
+                    }
+                    current.copy(
+                        isLoading = false,
+                        allItems = allItems,
+                        homeEntries = homeEntries,
+                        dockItems = dockItems,
+                        wallpaperPreset = wallpaper,
+                        activeProfileName = profileName.substringBefore(" ("),
+                        runningCount = apps.count { it.isRunning },
+                        openFolder = updatedFolder,
+                        error = null
+                    )
+                }
             }
         }
     }
@@ -104,77 +170,89 @@ class LauncherViewModel @Inject constructor(
     fun onIntent(intent: LauncherIntent) {
         when (intent) {
             is LauncherIntent.Refresh -> refreshApps()
-            is LauncherIntent.LaunchApp -> launchApp(intent.app)
-            is LauncherIntent.LaunchSystemApp -> launchSystemApp(intent.route)
-            is LauncherIntent.ShowAppOptions -> showAppOptions(intent.app)
+            is LauncherIntent.LaunchApp -> {
+                _uiState.update { it.copy(launchingApp = intent.app) }
+            }
+            is LauncherIntent.CompleteLaunchAnimation -> executeRealLaunch(intent.app)
+            is LauncherIntent.LaunchSystemApp -> viewModelScope.launch {
+                _effects.emit(LauncherEffect.NavigateToRoute(intent.route))
+            }
+            is LauncherIntent.ShowAppOptions -> _uiState.update { it.copy(selectedApp = intent.app) }
             is LauncherIntent.UninstallApp -> uninstallApp(intent.app)
+            is LauncherIntent.RemoveFromHome -> engine.homeLayoutRepository.toggleHiddenFromHome(intent.itemId, true)
+            is LauncherIntent.MoveItem -> {
+                val ordered = _uiState.value.homeEntries.map { it.id }
+                engine.homeLayoutRepository.moveItem(intent.itemId, ordered, intent.delta)
+            }
+            is LauncherIntent.AddToFolder -> engine.homeLayoutRepository.addItemToFolder(intent.itemId, intent.folderName)
+            is LauncherIntent.RemoveFromFolder -> engine.homeLayoutRepository.removeItemFromFolder(intent.itemId, intent.folderId)
+            is LauncherIntent.OpenFolder -> _uiState.update { it.copy(openFolder = intent.folder) }
+            is LauncherIntent.SetAppDrawerVisible -> _uiState.update { it.copy(showAppDrawer = intent.visible) }
+            is LauncherIntent.SetWallpaper -> engine.homeLayoutRepository.setWallpaper(intent.preset)
         }
     }
 
-    private fun buildLauncherItems(apps: List<VirtualApp>): List<LauncherItem> {
-        val systemItems = SYSTEM_APPS.map { LauncherItem.System(it) }
-        val virtualItems = apps.map { LauncherItem.Virtual(it) }
-        return systemItems + virtualItems
+    private fun buildHomeEntries(
+        allItems: List<LauncherItem>,
+        layout: VirtualHomeLayout
+    ): List<HomeGridEntry> {
+        val byId = allItems.associateBy { it.id }
+        val hiddenSet = layout.hiddenFromHomeIds.toSet()
+        val dockSet = layout.dockItemIds.toSet()
+        val inFolderIds = layout.folders.flatMap { it.itemIds }.toSet()
+
+        val folderEntries = layout.folders.mapNotNull { folder ->
+            val members = folder.itemIds.mapNotNull { byId[it] }
+            if (members.isEmpty()) null else HomeGridEntry.Folder(folder, members)
+        }
+
+        val singleEntries = allItems
+            .filter { it.id !in hiddenSet && it.id !in inFolderIds && it.id !in dockSet }
+            .map { HomeGridEntry.Single(it) }
+
+        val combined = (folderEntries + singleEntries).associateBy { it.id }
+        val ordered = mutableListOf<HomeGridEntry>()
+        for (id in layout.orderedItemIds) {
+            combined[id]?.let { ordered.add(it) }
+        }
+        val placed = ordered.map { it.id }.toSet()
+        combined.values.forEach { if (it.id !in placed) ordered.add(it) }
+        return ordered
     }
 
     private fun refreshApps() {
-        // The StateFlow collector handles updates automatically.
-        // Refresh just re-reads from engine to pick up any missed changes.
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                val apps = engine.getInstalledApps()
-                val items = buildLauncherItems(apps)
-                _uiState.update { it.copy(isLoading = false, launcherItems = items) }
+                engine.getInstalledApps()
+                _uiState.update { it.copy(isLoading = false) }
             } catch (e: Exception) {
                 Timber.tag("LauncherVM").e(e, "Failed to refresh apps")
-                _uiState.update {
-                    it.copy(isLoading = false, error = e.message ?: "Unknown error")
-                }
+                _uiState.update { it.copy(isLoading = false, error = e.message ?: "Unknown error") }
             }
         }
     }
 
-    private fun launchApp(app: VirtualApp) {
+    private fun executeRealLaunch(app: VirtualApp) {
         viewModelScope.launch {
-            Timber.tag("LauncherVM").d("Launching ${app.packageName}")
+            _uiState.update { it.copy(launchingApp = null) }
             when (val result = engine.launchApp(app.instanceId)) {
-                is VmResult.Success -> {
-                    _effects.emit(LauncherEffect.AppLaunched(app.appName))
-                    // No manual refresh needed — StateFlow auto-updates running state
-                }
-                is VmResult.Error -> {
-                    Timber.tag("LauncherVM").e(result.exception, "Launch failed: ${result.message}")
-                    _effects.emit(LauncherEffect.ShowError("Failed to launch: ${result.message}"))
-                }
-                is VmResult.Loading -> { /* no-op */ }
+                is VmResult.Success -> _effects.emit(LauncherEffect.AppLaunched(app.appName))
+                is VmResult.Error -> _effects.emit(LauncherEffect.ShowError("Failed to launch: ${result.message}"))
+                is VmResult.Loading -> Unit
             }
         }
-    }
-
-    private fun launchSystemApp(route: String) {
-        viewModelScope.launch {
-            _effects.emit(LauncherEffect.NavigateToRoute(route))
-        }
-    }
-
-    private fun showAppOptions(app: VirtualApp) {
-        _uiState.update { it.copy(selectedApp = app) }
     }
 
     private fun uninstallApp(app: VirtualApp) {
         viewModelScope.launch {
-            Timber.tag("LauncherVM").d("Uninstalling ${app.packageName}")
             when (val result = engine.uninstallApp(app.instanceId)) {
                 is VmResult.Success -> {
+                    engine.homeLayoutRepository.clearItemReferences(app.instanceId)
                     _effects.emit(LauncherEffect.AppUninstalled(app.appName))
-                    // No manual refresh needed — StateFlow auto-removes the app
                 }
-                is VmResult.Error -> {
-                    Timber.tag("LauncherVM").e(result.exception, "Uninstall failed")
-                    _effects.emit(LauncherEffect.ShowError("Failed to uninstall: ${result.message}"))
-                }
-                is VmResult.Loading -> { /* no-op */ }
+                is VmResult.Error -> _effects.emit(LauncherEffect.ShowError("Failed to uninstall: ${result.message}"))
+                is VmResult.Loading -> Unit
             }
         }
     }

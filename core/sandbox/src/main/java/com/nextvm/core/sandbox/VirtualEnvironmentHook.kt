@@ -235,60 +235,19 @@ class VirtualEnvironmentHook @Inject constructor(
      * we instead hook the AppOpsManager singleton that Environment uses internally.
      */
     private fun hookStorageManagerCheck() {
-        try {
-            // Environment.isExternalStorageManager() on API 30+ is just:
-            //   return Environment.isExternalStorageManager(Process.myUid(), context.getPackageName())
-            // which internally does AppOpsManager checkOp.
-            //
-            // We use a simpler approach: hook the static sCurrentUser + ensure the
-            // PackageManagerProxy and AppOps always return GRANTED.
-            // But also try direct approach if available on this Android version:
-
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                // On API 30+, try to find and set the cached result field if it exists
-                val envClass = Environment::class.java
-
-                // There's no static cached field for this in AOSP — the check goes through
-                // AppOpsManager every time. Our AppOps proxy already returns ALLOWED,
-                // so this should work. But some ROM variants cache the result, so try to
-                // hook any cached boolean field named "*storageManager*" on the class.
-                for (field in envClass.declaredFields) {
-                    try {
-                        if (field.type == Boolean::class.java || field.type == java.lang.Boolean::class.java) {
-                            if (field.name.contains("storage", ignoreCase = true) ||
-                                field.name.contains("manager", ignoreCase = true)) {
-                                field.isAccessible = true
-                                field.setBoolean(null, true)
-                                Timber.tag(TAG).d("Set Environment.${field.name} = true")
-                            }
-                        }
-                    } catch (_: Exception) { /* skip non-static or inaccessible fields */ }
-                }
-            }
-            Timber.tag(TAG).d("Storage manager check hook applied")
-        } catch (e: Exception) {
-            Timber.tag(TAG).w("hookStorageManagerCheck failed: ${e.message}")
-        }
+        // Real host permission state is enforced via VirtualPermissionManager and AppOps proxy.
+        // Do NOT force-mutate Environment static boolean fields to fake MANAGE_EXTERNAL_STORAGE.
+        Timber.tag(TAG).d("Storage manager check delegates to real host permission bridge")
     }
 
-    /**
-     * Hook Settings.canDrawOverlays() to always return true for the guest app.
-     * Guest apps that request SYSTEM_ALERT_WINDOW check this before showing overlays.
-     */
     private fun hookOverlayPermissionCheck() {
-        // Settings.canDrawOverlays() also delegates to AppOpsManager.
-        // Our AppOps proxy already returns ALLOWED for all ops,
-        // so this should work out of the box. Log for debugging.
-        Timber.tag(TAG).d("Overlay permission (SYSTEM_ALERT_WINDOW) auto-granted via AppOps proxy")
+        // Settings.canDrawOverlays() delegates to real host AppOps state.
+        Timber.tag(TAG).d("Overlay permission check delegates to real host permission bridge")
     }
 
-    /**
-     * Hook Settings.System.canWrite() to always return true for the guest app.
-     */
     private fun hookWriteSettingsCheck() {
-        // Settings.System.canWrite() also delegates to AppOpsManager.
-        // Our AppOps proxy returns ALLOWED for all ops.
-        Timber.tag(TAG).d("Write settings permission auto-granted via AppOps proxy")
+        // Settings.System.canWrite() delegates to real host AppOps state.
+        Timber.tag(TAG).d("Write settings permission check delegates to real host permission bridge")
     }
 
     /**

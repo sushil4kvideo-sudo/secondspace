@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:model"))
     implementation(libs.core.ktx)
     implementation(libs.timber)
     implementation(libs.coroutines.core)

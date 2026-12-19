@@ -8,5 +8,11 @@ data class SystemApp(
 )
 
 enum class SystemAppIcon {
-    FILE_MANAGER
+    FILE_MANAGER,
+    APP_MANAGER,
+    SETTINGS,
+    RECENT_APPS,
+    DEVICE_PROFILES,
+    DIAGNOSTICS,
+    PERMISSIONS
 }

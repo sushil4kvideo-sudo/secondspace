@@ -44,7 +44,9 @@ data class SettingsUiState(
     val permissionFirewallEnabled: Boolean = false,
     val floatingIconEnabled: Boolean = false,
     val verboseLogging: Boolean = false,
-    val googleAccounts: List<GoogleAccountInfo> = emptyList()
+    val googleAccounts: List<GoogleAccountInfo> = emptyList(),
+    val selectedWallpaper: com.nextvm.core.model.WallpaperPreset = com.nextvm.core.model.WallpaperPreset.AURORA,
+    val crashLogCount: Int = 0
 )
 
 sealed class SettingsIntent {
@@ -57,6 +59,7 @@ sealed class SettingsIntent {
     data object RefreshAccounts : SettingsIntent()
     data object StartAddAccount : SettingsIntent()
     data class RemoveGlobalAccount(val email: String) : SettingsIntent()
+    data class SetWallpaper(val preset: com.nextvm.core.model.WallpaperPreset) : SettingsIntent()
 }
 
 sealed class SettingsEffect {
@@ -102,6 +105,10 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.RefreshAccounts -> loadAccounts()
             is SettingsIntent.StartAddAccount -> startAddAccount()
             is SettingsIntent.RemoveGlobalAccount -> removeGlobalAccount(intent.email)
+            is SettingsIntent.SetWallpaper -> {
+                engine.homeLayoutRepository.setWallpaper(intent.preset)
+                _uiState.update { it.copy(selectedWallpaper = intent.preset) }
+            }
         }
     }
 
@@ -128,7 +135,11 @@ class SettingsViewModel @Inject constructor(
                             EngineStatus.NOT_INITIALIZED -> "Not Started"
                         },
                         installedAppCount = apps.size,
-                        usedSlots = apps.count { app -> app.isRunning }
+                        usedSlots = apps.count { app -> app.isRunning },
+                        selectedWallpaper = com.nextvm.core.model.WallpaperPreset.fromId(
+                            engine.homeLayoutRepository.layout.value.wallpaperId
+                        ),
+                        crashLogCount = engine.crashDiagnostics.crashReports.value.size
                     )
                 }
             } catch (e: Exception) {

@@ -27,11 +27,14 @@ import com.nextvm.core.services.intent.DeepLinkResolver
 import com.nextvm.core.services.network.VirtualNetworkManager
 import com.nextvm.core.services.permission.VirtualPermissionManager
 import com.nextvm.core.services.pm.VirtualPackageManagerService
+import com.nextvm.core.virtualization.diagnostics.CrashDiagnosticsManager
 import com.nextvm.core.virtualization.engine.VirtualEngine
+import com.nextvm.core.virtualization.launcher.HomeLayoutRepository
 import com.nextvm.core.virtualization.lifecycle.VirtualApplicationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualConfigurationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualResourceManager
 import com.nextvm.core.virtualization.process.VirtualMultiProcessManager
+import com.nextvm.core.virtualization.profile.DeviceProfileRepository
 import com.nextvm.core.virtualization.ui.VirtualWindowManager
 import dagger.Module
 import dagger.Provides
@@ -255,6 +258,21 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideCrashDiagnosticsManager(): CrashDiagnosticsManager =
+        CrashDiagnosticsManager()
+
+    @Provides
+    @Singleton
+    fun provideDeviceProfileRepository(): DeviceProfileRepository =
+        DeviceProfileRepository()
+
+    @Provides
+    @Singleton
+    fun provideHomeLayoutRepository(): HomeLayoutRepository =
+        HomeLayoutRepository()
+
+    @Provides
+    @Singleton
     fun provideVirtualEngine(
         @ApplicationContext context: Context,
         frameworkApkParser: FrameworkApkParser,
@@ -269,12 +287,16 @@ object AppModule {
         antiDetectionEngine: AntiDetectionEngine,
         multiProcessManager: VirtualMultiProcessManager,
         windowManager: VirtualWindowManager,
-        virtualEnvironmentHook: VirtualEnvironmentHook
+        virtualEnvironmentHook: VirtualEnvironmentHook,
+        crashDiagnosticsManager: CrashDiagnosticsManager,
+        deviceProfileRepository: DeviceProfileRepository,
+        homeLayoutRepository: HomeLayoutRepository
     ): VirtualEngine = VirtualEngine(
         context, frameworkApkParser, serviceManager,
         applicationManager, resourceManager, configurationManager,
         systemServiceProxyManager, contentResolverProxy,
         identitySpoofingEngine, nativeHookBridge, antiDetectionEngine,
-        multiProcessManager, windowManager, virtualEnvironmentHook
+        multiProcessManager, windowManager, virtualEnvironmentHook,
+        crashDiagnosticsManager, deviceProfileRepository, homeLayoutRepository
     )
 }

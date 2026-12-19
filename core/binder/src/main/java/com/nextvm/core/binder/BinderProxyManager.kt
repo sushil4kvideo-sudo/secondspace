@@ -83,6 +83,14 @@ class BinderProxyManager(private val context: Context) {
         pmProxy?.setGmsRouter(router)
     }
 
+    fun setPermissionChecker(checker: (packageName: String?, permission: String) -> Int) {
+        pmProxy?.setPermissionChecker(checker)
+    }
+
+    fun setPermissionIntentHandler(handler: (callingPackage: String?, intent: android.content.Intent) -> Boolean) {
+        amProxy?.setPermissionIntentHandler(handler)
+    }
+
     /**
      * Get theme resource ID for a specific activity from parsed manifest.
      */

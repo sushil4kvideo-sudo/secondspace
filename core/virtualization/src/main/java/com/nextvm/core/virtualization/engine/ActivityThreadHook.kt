@@ -496,8 +496,19 @@ class ActivityThreadHook(
             Timber.tag(TAG).i("Class swap complete: $targetActivity (instance: $instanceId)")
             return false // Let the modified transaction proceed
 
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Timber.tag(TAG).e(e, "Error in LaunchActivityItem class swap")
+            val intent = try {
+                findField(item::class.java, "mIntent")?.apply { isAccessible = true }?.get(item) as? Intent
+            } catch (_: Exception) { null }
+            val pkg = intent?.getStringExtra(VirtualIntentExtras.TARGET_PACKAGE) ?: "unknown"
+            val inst = intent?.getStringExtra(VirtualIntentExtras.INSTANCE_ID) ?: pkg
+            engine.reportGuestCrash(
+                instanceId = inst,
+                packageName = pkg,
+                stage = com.nextvm.core.model.CrashStage.ACTIVITY_LAUNCH,
+                throwable = e
+            )
             return false
         }
     }

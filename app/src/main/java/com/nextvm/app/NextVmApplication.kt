@@ -29,16 +29,28 @@ class NextVmApplication : Application() {
         FloatingIconSettings.captureHostFilesDir(this)
         registerActivityLifecycleCallbacks(floatingSpaceIcon)
 
-        // 1. Initialize logging
+        // 1. Initialize logging (+ sanitized ring buffer for crash reports)
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
-        Timber.i("NEXTVM Application started — Android ${android.os.Build.VERSION.SDK_INT}")
+        Timber.plant(object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                val level = when (priority) {
+                    android.util.Log.ERROR -> "E"
+                    android.util.Log.WARN -> "W"
+                    android.util.Log.INFO -> "I"
+                    else -> "D"
+                }
+                com.nextvm.core.common.CrashLogBuffer.append(tag ?: "SecondSpace", level, message)
+            }
+        })
+        Timber.i("SecondSpace Application started — Android ${android.os.Build.VERSION.SDK_INT}")
+
+        // 1.5. Initialize crash diagnostics storage & uncaught exception capture early
+        engine.crashDiagnostics.initialize(this)
+        engine.crashDiagnostics.installUncaughtExceptionHandler()
 
         // 2. CRITICAL: Install ATHook SYNCHRONOUSLY on main thread FIRST!
-        //    This MUST happen BEFORE any EXECUTE_TRANSACTION arrives from ActivityThread.
-        //    In child processes (:p0, :p1), Android sends EXECUTE_TRANSACTION immediately
-        //    after Application.onCreate() returns, so ATHook must be ready by then.
         engine.installActivityThreadHookEarly(this)
 
         // 3. Initialize the rest of the Virtual Engine on a background thread

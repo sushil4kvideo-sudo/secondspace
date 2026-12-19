@@ -50,6 +50,13 @@ class VirtualApplicationManager @Inject constructor() {
     private var initialized = false
     private lateinit var appContext: android.content.Context
 
+    @Volatile
+    private var crashSink: com.nextvm.core.model.CrashReportSink? = null
+
+    fun setCrashSink(sink: com.nextvm.core.model.CrashReportSink) {
+        crashSink = sink
+    }
+
     fun initialize(context: android.content.Context) {
         if (initialized) return
         appContext = context.applicationContext
@@ -193,8 +200,17 @@ class VirtualApplicationManager @Inject constructor() {
 
             return application
 
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Timber.tag(TAG).e(e, "Failed to bind application for $packageName ($instanceId)")
+            crashSink?.recordCrash(
+                instanceId = instanceId,
+                packageName = packageName,
+                appName = packageName,
+                stage = com.nextvm.core.model.CrashStage.BOOT_APPLICATION,
+                exceptionClass = e.javaClass.name,
+                message = e.message ?: e.javaClass.simpleName,
+                stackTrace = android.util.Log.getStackTraceString(e)
+            )
             applications.remove(instanceId)
             return null
         }
@@ -686,9 +702,18 @@ class VirtualApplicationManager @Inject constructor() {
                 Timber.tag(TAG).w("SecurityException skipping provider $providerClassName: ${e.message}")
             } catch (e: IllegalStateException) {
                 Timber.tag(TAG).w("IllegalStateException skipping provider $providerClassName: ${e.message}")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Timber.tag(TAG).e(e, "Failed to install ContentProvider: $providerClassName")
-                // Don't fail the whole app — some providers are optional
+                crashSink?.recordCrash(
+                    instanceId = instanceId,
+                    packageName = virtualContext.packageName,
+                    appName = virtualContext.packageName,
+                    stage = com.nextvm.core.model.CrashStage.CONTENT_PROVIDER,
+                    exceptionClass = e.javaClass.name,
+                    message = "ContentProvider $providerClassName failed: ${e.message ?: e.javaClass.simpleName}",
+                    stackTrace = android.util.Log.getStackTraceString(e)
+                )
+                // Continue with remaining providers
             }
         }
     }

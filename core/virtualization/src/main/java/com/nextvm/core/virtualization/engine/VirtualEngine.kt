@@ -18,10 +18,13 @@ import com.nextvm.core.sandbox.NativeLibManager
 import com.nextvm.core.sandbox.SandboxManager
 import com.nextvm.core.sandbox.VirtualEnvironmentHook
 import com.nextvm.core.services.VirtualServiceManager
+import com.nextvm.core.virtualization.diagnostics.CrashDiagnosticsManager
+import com.nextvm.core.virtualization.launcher.HomeLayoutRepository
 import com.nextvm.core.virtualization.lifecycle.VirtualApplicationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualConfigurationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualResourceManager
 import com.nextvm.core.virtualization.process.VirtualMultiProcessManager
+import com.nextvm.core.virtualization.profile.DeviceProfileRepository
 import com.nextvm.core.virtualization.ui.VirtualWindowManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,7 +87,11 @@ class VirtualEngine @Inject constructor(
     private val multiProcessManager: VirtualMultiProcessManager,
     private val windowManager: VirtualWindowManager,
     // External storage / Environment hooks
-    private val virtualEnvironmentHook: VirtualEnvironmentHook
+    private val virtualEnvironmentHook: VirtualEnvironmentHook,
+    // Phases 13-16: Diagnostics, controlled device profiles, virtual home layout
+    val crashDiagnostics: CrashDiagnosticsManager = CrashDiagnosticsManager(),
+    val deviceProfileRepository: DeviceProfileRepository = DeviceProfileRepository(),
+    val homeLayoutRepository: HomeLayoutRepository = HomeLayoutRepository()
 ) {
     companion object {
         private const val TAG = "VirtualEngine"
@@ -227,29 +234,62 @@ class VirtualEngine @Inject constructor(
 
             // Step 4: Initialize ALL framework services (VPMS + VAMS + 7 more services)
             serviceManager.initialize(context)
-            Timber.tag(TAG).d("Framework services initialized (9 services)")
+            crashDiagnostics.initialize(context)
+            deviceProfileRepository.initialize(context)
+            homeLayoutRepository.initialize(context)
+            applicationManager.setCrashSink(crashDiagnostics)
+            crashDiagnostics.setContextProviders(
+                activeGuest = {
+                    val activeId = runningApps.keys.lastOrNull() ?: return@setContextProviders null
+                    val app = findApp(activeId) ?: return@setContextProviders null
+                    Triple(app.instanceId, app.packageName, app.appName)
+                },
+                profileForInstance = { instId ->
+                    findApp(instId)?.deviceProfile ?: deviceProfileRepository.getDefaultProfile()
+                }
+            )
+            Timber.tag(TAG).d("Framework services initialized (9 services + diagnostics + profiles + layout)")
 
             // Step 5: Install system service proxies (35 Android system services)
             systemServiceProxyManager.installAllProxies(context)
+            systemServiceProxyManager.setAppOpPermissionChecker { op, pkg ->
+                val inst = if (pkg != null) _installedApps.value.firstOrNull { it.packageName == pkg }?.instanceId else null
+                if (pkg != null && inst != null) {
+                    serviceManager.permissionManager.checkAppOp(pkg, op, inst)
+                } else null
+            }
             Timber.tag(TAG).d("System service proxies installed (35 services)")
 
             // Step 5.5: Install IActivityManager + IPackageManager Binder proxies
-            // These intercept critical IPC calls (startActivity, getContentProvider, etc.)
-            // and fix callingPackage to match the host UID, preventing SecurityException.
             binderProxyManager = BinderProxyManager(context)
             binderProxyManager.installAllProxies()
-            Timber.tag(TAG).d("Binder proxies installed (IActivityManager + IPackageManager)")
+            binderProxyManager.setPermissionChecker { pkg, permission ->
+                val inst = _installedApps.value.firstOrNull { it.packageName == pkg }?.instanceId
+                serviceManager.permissionManager.checkPermission(pkg ?: "", permission, inst)
+            }
+            binderProxyManager.setPermissionIntentHandler { callingPkg, intent ->
+                val targetApp = _installedApps.value.firstOrNull { it.packageName == callingPkg }
+                    ?: runningApps.keys.lastOrNull()?.let { findApp(it) }
+                if (targetApp != null && intent.action == "android.content.pm.action.REQUEST_PERMISSIONS") {
+                    val perms = intent.getStringArrayExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES")
+                        ?.toList().orEmpty()
+                    if (perms.isNotEmpty()) {
+                        serviceManager.permissionManager.enqueueGuestPermissionRequest(
+                            instanceId = targetApp.instanceId,
+                            packageName = targetApp.packageName,
+                            appName = targetApp.appName,
+                            permissions = perms,
+                            rationale = "${targetApp.appName} requested access to real Android permissions."
+                        )
+                        true
+                    } else false
+                } else false
+            }
+            Timber.tag(TAG).d("Binder proxies installed (IActivityManager + IPackageManager + Real Permission Bridge)")
 
-            // Step 5.6: Connect GMS service router to ActivityManagerProxy + PackageManagerProxy
-            // This enables guest app bindService() calls to GMS packages to be
-            // routed through the Hybrid GMS bridge for identity spoofing.
+            // Step 5.6: Connect GMS service router
             binderProxyManager.setGmsRouter(serviceManager.gmsManager)
-            Timber.tag(TAG).d("GMS service router connected to Binder proxy")
-
-            // Step 5.7: Connect GMS router to SystemServiceProxyManager for account isolation
-            // Each virtual instance will only see its own Google account (not all host accounts)
             systemServiceProxyManager.setGmsRouter(serviceManager.gmsManager)
-            Timber.tag(TAG).d("GMS service router connected to SystemServiceProxy (account isolation)")
 
             // Step 6: Install ContentResolver proxy
             contentResolverProxy.install(context)
@@ -458,16 +498,15 @@ class VirtualEngine @Inject constructor(
             // 10. Register in virtual PMS (real service, not proxy)
             serviceManager.packageManager.registerPackage(virtualApp, parseResult)
 
-            // 10.2. Initialize and AUTO-GRANT all permissions for the virtual app.
-            // This ensures checkPermission/checkOp returns GRANTED for everything,
-            // so guest apps never see permission denial dialogs or Settings redirects.
+            // 10.2. Initialize REAL host-backed permission tracking (NO fake auto-grants).
             serviceManager.permissionManager.initializePermissions(
                 packageName = packageName,
                 requestedPermissions = parseResult.permissions,
-                overrides = virtualApp.permissionOverrides
+                overrides = virtualApp.permissionOverrides,
+                instanceId = instanceId
             )
-            serviceManager.permissionManager.grantAllPermissions(packageName)
-            Timber.tag(TAG).d("All permissions auto-granted for $packageName")
+            crashDiagnostics.registerAppLabel(instanceId, virtualApp.appName)
+            Timber.tag(TAG).d("Real host-backed permissions initialized for $packageName ($instanceId)")
 
             // 10.5. Register with Binder proxies (so AMProxy/PMProxy know about this app)
             if (::binderProxyManager.isInitialized) {
@@ -614,8 +653,14 @@ class VirtualEngine @Inject constructor(
             Timber.tag(TAG).i("Launched: ${app.appName} via stub $stubClass (launchMode=$launchMode)")
             return VmResult.Success(Unit)
 
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Timber.tag(TAG).e(e, "Failed to launch: ${app.appName}")
+            reportGuestCrash(
+                instanceId = app.instanceId,
+                packageName = app.packageName,
+                stage = CrashStage.ACTIVITY_LAUNCH,
+                throwable = e
+            )
             return VmResult.Error("Launch failed: ${e.message}", e)
         }
     }
@@ -1125,13 +1170,14 @@ class VirtualEngine @Inject constructor(
                     // Re-register in VPMS on load (lightweight, from disk)
                     serviceManager.packageManager.registerPackageFromDisk(appWithIcon)
 
-                    // Re-initialize permissions and auto-grant all on reload
+                    // Re-initialize REAL host-backed permissions on reload (NO fake auto-grants)
                     serviceManager.permissionManager.initializePermissions(
                         packageName = appWithIcon.packageName,
                         requestedPermissions = appWithIcon.requestedPermissions,
-                        overrides = appWithIcon.permissionOverrides
+                        overrides = appWithIcon.permissionOverrides,
+                        instanceId = appWithIcon.instanceId
                     )
-                    serviceManager.permissionManager.grantAllPermissions(appWithIcon.packageName)
+                    crashDiagnostics.registerAppLabel(appWithIcon.instanceId, appWithIcon.appName)
 
                     // Re-register with Binder proxies
                     if (::binderProxyManager.isInitialized) {
@@ -1270,6 +1316,13 @@ class VirtualEngine @Inject constructor(
                 }
             }
 
+            // Apply controlled device profile BEFORE guest Application.onCreate()
+            val effectiveProfile = app.deviceProfile ?: deviceProfileRepository.getDefaultProfile()
+            if (effectiveProfile.id != DeviceProfileRepository.HOST_ORIGINAL_ID) {
+                identitySpoofingEngine.applyDeviceProfile(effectiveProfile, instanceId)
+                Timber.tag(TAG).i("Applied controlled profile '${effectiveProfile.name}' before Application.onCreate()")
+            }
+
             // Boot the Application via ApplicationManager
             applicationManager.bindApplication(
                 instanceId = instanceId,
@@ -1284,13 +1337,74 @@ class VirtualEngine @Inject constructor(
 
             Timber.tag(TAG).i("Guest Application booted successfully for $instanceId")
         } catch (e: UnsatisfiedLinkError) {
-            // Native library failed to load — mark as booted anyway to prevent
-            // infinite crash loops (the guest process keeps restarting otherwise).
-            // The guest app will likely malfunction but at least the system won't loop.
-            Timber.tag(TAG).e(e, "Native library load failed for $instanceId — guest app may not work correctly")
-        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Native library load failed for $instanceId")
+            reportGuestCrash(instanceId, packageName, CrashStage.NATIVE_LOAD, e)
+        } catch (e: Throwable) {
             Timber.tag(TAG).e(e, "Failed to boot guest Application for $instanceId")
+            reportGuestCrash(instanceId, packageName, CrashStage.BOOT_APPLICATION, e)
         }
+    }
+
+    // ==================== Phases 13-16 Engine Helpers ====================
+
+    fun getPermissionManager() = serviceManager.permissionManager
+
+    fun syncAllPermissionsWithHost() {
+        serviceManager.permissionManager.syncAllWithHost(context)
+    }
+
+    fun reportGuestCrash(
+        instanceId: String,
+        packageName: String,
+        stage: CrashStage,
+        throwable: Throwable,
+        showModal: Boolean = true
+    ) {
+        val label = findApp(instanceId)?.appName ?: packageName
+        crashDiagnostics.recordThrowable(
+            instanceId = instanceId,
+            packageName = packageName,
+            appName = label,
+            stage = stage,
+            throwable = throwable,
+            showModal = showModal
+        )
+    }
+
+    fun restartApp(instanceId: String): VmResult<Unit> {
+        stopApp(instanceId)
+        crashDiagnostics.dismissActiveCrash()
+        return launchApp(instanceId)
+    }
+
+    fun closeAllRunningApps() {
+        val ids = runningApps.keys.toList()
+        ids.forEach { stopApp(it) }
+    }
+
+    /**
+     * Persist a per-instance controlled device profile.
+     * Returns true if the instance is currently running (requires restart to take effect).
+     */
+    fun setAppDeviceProfile(instanceId: String, profile: DeviceProfile?): Boolean {
+        val app = findApp(instanceId) ?: return false
+        val updated = app.copy(deviceProfile = profile)
+        updateAppState(instanceId) { updated }
+        saveVirtualApp(updated)
+        if (profile == null || profile.id == DeviceProfileRepository.HOST_ORIGINAL_ID) {
+            identitySpoofingEngine.resetSpoofingForInstance(instanceId)
+        }
+        return app.isRunning || runningApps.containsKey(instanceId)
+    }
+
+    fun setAppPermissionOverride(instanceId: String, permission: String, allowIfHostGranted: Boolean) {
+        val app = findApp(instanceId) ?: return
+        val nextOverrides = app.permissionOverrides.toMutableMap()
+        if (allowIfHostGranted) nextOverrides.remove(permission) else nextOverrides[permission] = false
+        val updated = app.copy(permissionOverrides = nextOverrides)
+        updateAppState(instanceId) { updated }
+        saveVirtualApp(updated)
+        serviceManager.permissionManager.setInstanceOverride(instanceId, permission, allowIfHostGranted)
     }
 
     /**
@@ -1448,7 +1562,9 @@ class VirtualEngine @Inject constructor(
         val libDir: String = "",
         val librarySearchPath: String = "",
         val primaryAbi: String = "",
-        val cacheDir: String = ""
+        val cacheDir: String = "",
+        val deviceProfile: DeviceProfile? = null,
+        val permissionOverrides: Map<String, Boolean> = emptyMap()
     ) {
         fun toVirtualApp() = VirtualApp(
             packageName = packageName,
@@ -1487,7 +1603,9 @@ class VirtualEngine @Inject constructor(
             libDir = libDir,
             librarySearchPath = librarySearchPath,
             primaryAbi = primaryAbi,
-            cacheDir = cacheDir
+            cacheDir = cacheDir,
+            deviceProfile = deviceProfile,
+            permissionOverrides = permissionOverrides
         )
 
         companion object {
@@ -1528,7 +1646,9 @@ class VirtualEngine @Inject constructor(
                 libDir = app.libDir,
                 librarySearchPath = app.librarySearchPath,
                 primaryAbi = app.primaryAbi,
-                cacheDir = app.cacheDir
+                cacheDir = app.cacheDir,
+                deviceProfile = app.deviceProfile,
+                permissionOverrides = app.permissionOverrides
             )
         }
     }

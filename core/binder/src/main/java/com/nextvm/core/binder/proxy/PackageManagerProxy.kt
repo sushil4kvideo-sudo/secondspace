@@ -48,11 +48,15 @@ class PackageManagerProxy(
     // context.packageManager.getPackageInfo() which loops back into this proxy.
     private val gmsLookupInProgress = ThreadLocal<Boolean>()
 
-    /**
-     * Set the GMS service router. Enables returning synthesized
-     * PackageInfo for GMS packages (com.google.android.gms, etc.)
-     * when guest apps query them via getPackageInfo().
-     */
+    // Real host-backed permission checker callback (connected by VirtualEngine)
+    @Volatile
+    private var permissionChecker: ((packageName: String?, permission: String) -> Int)? = null
+
+    fun setPermissionChecker(checker: (packageName: String?, permission: String) -> Int) {
+        permissionChecker = checker
+        Timber.tag(TAG).i("Real host permission checker connected to PackageManagerProxy")
+    }
+
     fun setGmsRouter(router: GmsServiceRouter) {
         gmsRouter = router
         Timber.tag(TAG).i("GMS router connected to PackageManagerProxy")
@@ -251,43 +255,37 @@ class PackageManagerProxy(
     private fun handleCheckPermission(method: Method, args: Array<out Any>?): Any? {
         if (args == null || args.size < 2) return invokeOriginal(method, args)
 
-        val permission = args[0] as? String
+        val permission = args[0] as? String ?: return invokeOriginal(method, args)
         val packageName = args[1] as? String
 
+        val checker = permissionChecker
         if (packageName != null && virtualApps.containsKey(packageName)) {
-            val app = virtualApps[packageName]!!
-            // Check against virtual permission overrides (allow explicit deny)
-            val override = app.permissionOverrides[permission]
-            if (override != null) {
-                return if (override) 0 else -1 // PERMISSION_GRANTED or PERMISSION_DENIED
+            if (checker != null) {
+                return checker(packageName, permission)
             }
-            // Auto-grant ALL permissions to virtual apps
-            return 0 // PackageManager.PERMISSION_GRANTED
+            // Fall back to real host OS check — NEVER auto-grant
+            return context.checkSelfPermission(permission)
         }
 
         return invokeOriginal(method, args)
     }
 
     /**
-     * Handle checkUidPermission — some framework code checks by UID instead of package name.
-     * Since virtual apps run under the host UID, we intercept and return GRANTED
-     * for all permission checks that could be coming from a virtual app context.
-     *
+     * Handle checkUidPermission using the REAL host permission status (no fake auto-grants).
      * AIDL: int checkUidPermission(String permName, int uid)
      */
     private fun handleCheckUidPermission(method: Method, args: Array<out Any>?): Any? {
         if (args == null || args.size < 2) return invokeOriginal(method, args)
-
-        // If any virtual app is registered, grant permissions for the host UID
-        // because all virtual apps run under the host app's UID
-        if (virtualApps.isNotEmpty()) {
+        val permission = args[0] as? String ?: return invokeOriginal(method, args)
+        val checker = permissionChecker
+        if (virtualApps.isNotEmpty() && checker != null) {
             val hostUid = android.os.Process.myUid()
             val checkedUid = args[1] as? Int
             if (checkedUid == hostUid) {
-                return 0 // PackageManager.PERMISSION_GRANTED
+                val activePkg = virtualApps.keys.firstOrNull()
+                return checker(activePkg, permission)
             }
         }
-
         return invokeOriginal(method, args)
     }
 
