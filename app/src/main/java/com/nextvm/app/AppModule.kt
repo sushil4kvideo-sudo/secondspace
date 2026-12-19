@@ -27,6 +27,11 @@ import com.nextvm.core.services.intent.DeepLinkResolver
 import com.nextvm.core.services.network.VirtualNetworkManager
 import com.nextvm.core.services.permission.VirtualPermissionManager
 import com.nextvm.core.services.pm.VirtualPackageManagerService
+import com.nextvm.core.virtualization.camera.Camera2Bridge
+import com.nextvm.core.virtualization.camera.CameraCapabilityMapper
+import com.nextvm.core.virtualization.camera.CameraPermissionBridge
+import com.nextvm.core.virtualization.camera.CameraSessionManager
+import com.nextvm.core.virtualization.compat.CompatibilityReportGenerator
 import com.nextvm.core.virtualization.diagnostics.CrashDiagnosticsManager
 import com.nextvm.core.virtualization.engine.VirtualEngine
 import com.nextvm.core.virtualization.launcher.HomeLayoutRepository
@@ -35,6 +40,10 @@ import com.nextvm.core.virtualization.lifecycle.VirtualConfigurationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualResourceManager
 import com.nextvm.core.virtualization.process.VirtualMultiProcessManager
 import com.nextvm.core.virtualization.profile.DeviceProfileRepository
+import com.nextvm.core.virtualization.samsung.SamsungFeatureProvider
+import com.nextvm.core.virtualization.samsung.SamsungFrameworkCompat
+import com.nextvm.core.virtualization.samsung.SamsungResourceProvider
+import com.nextvm.core.virtualization.samsung.SamsungServiceManager
 import com.nextvm.core.virtualization.ui.VirtualWindowManager
 import dagger.Module
 import dagger.Provides
@@ -273,6 +282,29 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideSamsungFrameworkCompat(): SamsungFrameworkCompat =
+        SamsungFrameworkCompat(
+            SamsungFeatureProvider(),
+            SamsungResourceProvider(),
+            SamsungServiceManager()
+        )
+
+    @Provides
+    @Singleton
+    fun provideCamera2Bridge(): Camera2Bridge =
+        Camera2Bridge(
+            CameraCapabilityMapper(),
+            CameraPermissionBridge(),
+            CameraSessionManager()
+        )
+
+    @Provides
+    @Singleton
+    fun provideCompatibilityReportGenerator(): CompatibilityReportGenerator =
+        CompatibilityReportGenerator()
+
+    @Provides
+    @Singleton
     fun provideVirtualEngine(
         @ApplicationContext context: Context,
         frameworkApkParser: FrameworkApkParser,
@@ -290,13 +322,17 @@ object AppModule {
         virtualEnvironmentHook: VirtualEnvironmentHook,
         crashDiagnosticsManager: CrashDiagnosticsManager,
         deviceProfileRepository: DeviceProfileRepository,
-        homeLayoutRepository: HomeLayoutRepository
+        homeLayoutRepository: HomeLayoutRepository,
+        samsungCompat: SamsungFrameworkCompat,
+        camera2Bridge: Camera2Bridge,
+        compatibilityReportGenerator: CompatibilityReportGenerator
     ): VirtualEngine = VirtualEngine(
         context, frameworkApkParser, serviceManager,
         applicationManager, resourceManager, configurationManager,
         systemServiceProxyManager, contentResolverProxy,
         identitySpoofingEngine, nativeHookBridge, antiDetectionEngine,
         multiProcessManager, windowManager, virtualEnvironmentHook,
-        crashDiagnosticsManager, deviceProfileRepository, homeLayoutRepository
+        crashDiagnosticsManager, deviceProfileRepository, homeLayoutRepository,
+        samsungCompat, camera2Bridge, compatibilityReportGenerator
     )
 }

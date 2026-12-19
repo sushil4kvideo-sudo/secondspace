@@ -18,6 +18,11 @@ import com.nextvm.core.sandbox.NativeLibManager
 import com.nextvm.core.sandbox.SandboxManager
 import com.nextvm.core.sandbox.VirtualEnvironmentHook
 import com.nextvm.core.services.VirtualServiceManager
+import com.nextvm.core.virtualization.camera.Camera2Bridge
+import com.nextvm.core.virtualization.camera.CameraCapabilityMapper
+import com.nextvm.core.virtualization.camera.CameraPermissionBridge
+import com.nextvm.core.virtualization.camera.CameraSessionManager
+import com.nextvm.core.virtualization.compat.CompatibilityReportGenerator
 import com.nextvm.core.virtualization.diagnostics.CrashDiagnosticsManager
 import com.nextvm.core.virtualization.launcher.HomeLayoutRepository
 import com.nextvm.core.virtualization.lifecycle.VirtualApplicationManager
@@ -25,6 +30,10 @@ import com.nextvm.core.virtualization.lifecycle.VirtualConfigurationManager
 import com.nextvm.core.virtualization.lifecycle.VirtualResourceManager
 import com.nextvm.core.virtualization.process.VirtualMultiProcessManager
 import com.nextvm.core.virtualization.profile.DeviceProfileRepository
+import com.nextvm.core.virtualization.samsung.SamsungFeatureProvider
+import com.nextvm.core.virtualization.samsung.SamsungFrameworkCompat
+import com.nextvm.core.virtualization.samsung.SamsungResourceProvider
+import com.nextvm.core.virtualization.samsung.SamsungServiceManager
 import com.nextvm.core.virtualization.ui.VirtualWindowManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,7 +100,19 @@ class VirtualEngine @Inject constructor(
     // Phases 13-16: Diagnostics, controlled device profiles, virtual home layout
     val crashDiagnostics: CrashDiagnosticsManager = CrashDiagnosticsManager(),
     val deviceProfileRepository: DeviceProfileRepository = DeviceProfileRepository(),
-    val homeLayoutRepository: HomeLayoutRepository = HomeLayoutRepository()
+    val homeLayoutRepository: HomeLayoutRepository = HomeLayoutRepository(),
+    // Samsung Compatibility Engine & Real Camera2 Hardware Bridge
+    val samsungCompat: SamsungFrameworkCompat = SamsungFrameworkCompat(
+        SamsungFeatureProvider(),
+        SamsungResourceProvider(),
+        SamsungServiceManager()
+    ),
+    val camera2Bridge: Camera2Bridge = Camera2Bridge(
+        CameraCapabilityMapper(),
+        CameraPermissionBridge(),
+        CameraSessionManager()
+    ),
+    val compatibilityReportGenerator: CompatibilityReportGenerator = CompatibilityReportGenerator()
 ) {
     companion object {
         private const val TAG = "VirtualEngine"
@@ -237,7 +258,12 @@ class VirtualEngine @Inject constructor(
             crashDiagnostics.initialize(context)
             deviceProfileRepository.initialize(context)
             homeLayoutRepository.initialize(context)
+            samsungCompat.initialize(context, deviceProfileRepository.getDefaultProfile())
+            camera2Bridge.initialize(context)
             applicationManager.setCrashSink(crashDiagnostics)
+            applicationManager.setProviderInitSink { report ->
+                samsungCompat.recordProviderInitReport(report)
+            }
             crashDiagnostics.setContextProviders(
                 activeGuest = {
                     val activeId = runningApps.keys.lastOrNull() ?: return@setContextProviders null
@@ -248,7 +274,7 @@ class VirtualEngine @Inject constructor(
                     findApp(instId)?.deviceProfile ?: deviceProfileRepository.getDefaultProfile()
                 }
             )
-            Timber.tag(TAG).d("Framework services initialized (9 services + diagnostics + profiles + layout)")
+            Timber.tag(TAG).d("Framework services initialized (9 services + diagnostics + profiles + layout + Samsung compat + Camera2 bridge)")
 
             // Step 5: Install system service proxies (35 Android system services)
             systemServiceProxyManager.installAllProxies(context)
@@ -425,6 +451,7 @@ class VirtualEngine @Inject constructor(
             }
             val dataRoot = File(virtualRoot, "data")
             val nativeLibResult = NativeLibManager.extractNativeLibs(allApkPaths, instanceId, dataRoot)
+            samsungCompat.auditGuestApk(packageName, allApkPaths)
 
             // 5. Create isolated data directory tree
             sandboxManager.createAppDataDir(instanceId, packageName)
@@ -1316,8 +1343,9 @@ class VirtualEngine @Inject constructor(
                 }
             }
 
-            // Apply controlled device profile BEFORE guest Application.onCreate()
+            // Apply controlled device profile & Samsung feature file BEFORE guest Application.onCreate()
             val effectiveProfile = app.deviceProfile ?: deviceProfileRepository.getDefaultProfile()
+            samsungCompat.onProfileChanged(effectiveProfile)
             if (effectiveProfile.id != DeviceProfileRepository.HOST_ORIGINAL_ID) {
                 identitySpoofingEngine.applyDeviceProfile(effectiveProfile, instanceId)
                 Timber.tag(TAG).i("Applied controlled profile '${effectiveProfile.name}' before Application.onCreate()")
@@ -1378,8 +1406,22 @@ class VirtualEngine @Inject constructor(
     }
 
     fun closeAllRunningApps() {
+        camera2Bridge.releaseAll()
         val ids = runningApps.keys.toList()
         ids.forEach { stopApp(it) }
+    }
+
+    fun generateCompatibilityReport(): CompatibilityReport {
+        val activeProfile = deviceProfileRepository.getDefaultProfile()
+        val abis = _installedApps.value.flatMap { it.nativeAbis }.distinct()
+        return compatibilityReportGenerator.generate(
+            context = context,
+            activeProfile = activeProfile,
+            samsungCompat = samsungCompat,
+            camera2Bridge = camera2Bridge,
+            crashDiagnostics = crashDiagnostics,
+            installedNativeAbis = abis
+        )
     }
 
     /**

@@ -241,6 +241,45 @@ object NativeLibManager {
         return result
     }
 
+    /**
+     * Audits ABIs and native library count across base + split APKs without extracting.
+     */
+    fun auditApkNativeCompatibility(apkPaths: List<String>): NativeAuditResult {
+        val foundAbis = linkedSetOf<String>()
+        var totalSoCount = 0
+        for (path in apkPaths) {
+            val file = File(path)
+            if (!file.exists()) continue
+            try {
+                ZipFile(file).use { zip ->
+                    zip.entries().asSequence()
+                        .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") && !it.isDirectory }
+                        .forEach { entry ->
+                            totalSoCount++
+                            entry.name.split("/").getOrNull(1)?.let { foundAbis.add(it) }
+                        }
+                }
+            } catch (e: Exception) {
+                Timber.tag(TAG).w("Native audit failed for ${file.name}: ${e.message}")
+            }
+        }
+        val hostAbis = Build.SUPPORTED_ABIS.toList()
+        val compatible = foundAbis.isEmpty() || foundAbis.any { it in hostAbis }
+        return NativeAuditResult(
+            apkAbis = foundAbis.toList(),
+            hostAbis = hostAbis,
+            totalNativeLibs = totalSoCount,
+            isAbiCompatible = compatible
+        )
+    }
+
+    data class NativeAuditResult(
+        val apkAbis: List<String>,
+        val hostAbis: List<String>,
+        val totalNativeLibs: Int,
+        val isAbiCompatible: Boolean
+    )
+
     data class NativeLibResult(
         val libDir: String,
         val librarySearchPath: String,

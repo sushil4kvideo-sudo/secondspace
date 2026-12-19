@@ -53,8 +53,15 @@ class VirtualApplicationManager @Inject constructor() {
     @Volatile
     private var crashSink: com.nextvm.core.model.CrashReportSink? = null
 
+    @Volatile
+    private var providerInitSink: ((com.nextvm.core.model.ProviderInitReport) -> Unit)? = null
+
     fun setCrashSink(sink: com.nextvm.core.model.CrashReportSink) {
         crashSink = sink
+    }
+
+    fun setProviderInitSink(sink: (com.nextvm.core.model.ProviderInitReport) -> Unit) {
+        providerInitSink = sink
     }
 
     fun initialize(context: android.content.Context) {
@@ -180,7 +187,7 @@ class VirtualApplicationManager @Inject constructor() {
             // This is critical — AndroidX Startup, WorkManager, Firebase all use
             // ContentProviders that must be initialized before the Application.
             if (providerNames.isNotEmpty()) {
-                initContentProviders(
+                val initReport = initContentProviders(
                     instanceId = instanceId,
                     providers = providerNames,
                     authorities = providerAuthorities,
@@ -188,8 +195,19 @@ class VirtualApplicationManager @Inject constructor() {
                     virtualContext = virtualContext,
                     application = application
                 )
-                record.state = ApplicationState.PROVIDERS_INSTALLED
-                Timber.tag(TAG).d("ContentProviders installed: ${providerNames.size}")
+                providerInitSink?.invoke(initReport)
+                if (initReport.anySucceeded) {
+                    record.state = ApplicationState.PROVIDERS_INSTALLED
+                    Timber.tag(TAG).i(
+                        "ContentProviders initialized: ${initReport.succeededProviders.size}/${initReport.attemptedCount} " +
+                            "(skipped=${initReport.skippedProviders.size}, failed=${initReport.failedProviders.size})"
+                    )
+                } else {
+                    Timber.tag(TAG).w(
+                        "ContentProviders did NOT register successfully: 0/${initReport.attemptedCount} succeeded " +
+                            "(skipped=${initReport.skippedProviders.size}, failed=${initReport.failedProviders.size})"
+                    )
+                }
             }
 
             // Step 6: Call Application.onCreate()
@@ -652,21 +670,22 @@ class VirtualApplicationManager @Inject constructor() {
         classLoader: ClassLoader,
         virtualContext: Context,
         application: Application
-    ) {
+    ): com.nextvm.core.model.ProviderInitReport {
         Timber.tag(TAG).d("Installing ${providers.size} ContentProviders for $instanceId")
 
         val record = applications[instanceId]
+        val succeeded = mutableListOf<String>()
+        val skipped = linkedMapOf<String, String>()
+        val failed = linkedMapOf<String, String>()
 
         for (providerClassName in providers) {
-            // Skip ShizukuProvider — requires INTERACT_ACROSS_USERS_FULL which
-            // is not available in the virtual environment. Attempting to install
-            // it causes SecurityException in ContentResolver.call().
             val providerAuthority = authorities[providerClassName] ?: ""
             if (providerClassName.contains("shizuku", ignoreCase = true) ||
                 providerClassName.contains("rikka.shizuku", ignoreCase = true) ||
                 providerAuthority.contains("shizuku", ignoreCase = true)
             ) {
                 Timber.tag(TAG).d("Skipping ShizukuProvider: $providerClassName — cross-user permission unavailable")
+                skipped[providerClassName] = "Requires cross-user permission (Shizuku)"
                 continue
             }
 
@@ -677,7 +696,6 @@ class VirtualApplicationManager @Inject constructor() {
                     ctor.newInstance()
                 } as ContentProvider
 
-                // Build ProviderInfo for attachInfo()
                 val providerInfo = ProviderInfo().apply {
                     name = providerClassName
                     authority = providerAuthority.ifEmpty {
@@ -689,21 +707,28 @@ class VirtualApplicationManager @Inject constructor() {
                     grantUriPermissions = true
                 }
 
-                // Call ContentProvider.attachInfo(context, info)
-                // This calls both attachInfo internally and then onCreate()
                 provider.attachInfo(virtualContext, providerInfo)
 
                 record?.contentProviders?.add(provider)
+                succeeded.add(providerClassName)
                 Timber.tag(TAG).d("  Provider installed: $providerClassName")
 
             } catch (e: ClassNotFoundException) {
-                Timber.tag(TAG).w("ContentProvider class not found: $providerClassName (skipping)")
+                val reason = "ClassNotFoundException: ${e.message ?: providerClassName}"
+                Timber.tag(TAG).w("ContentProvider class not found: $providerClassName")
+                skipped[providerClassName] = reason
             } catch (e: SecurityException) {
+                val reason = "SecurityException: ${e.message ?: "denied"}"
                 Timber.tag(TAG).w("SecurityException skipping provider $providerClassName: ${e.message}")
+                skipped[providerClassName] = reason
             } catch (e: IllegalStateException) {
+                val reason = "IllegalStateException: ${e.message ?: "invalid state"}"
                 Timber.tag(TAG).w("IllegalStateException skipping provider $providerClassName: ${e.message}")
+                failed[providerClassName] = reason
             } catch (e: Throwable) {
+                val reason = "${e.javaClass.simpleName}: ${e.message ?: "init failed"}"
                 Timber.tag(TAG).e(e, "Failed to install ContentProvider: $providerClassName")
+                failed[providerClassName] = reason
                 crashSink?.recordCrash(
                     instanceId = instanceId,
                     packageName = virtualContext.packageName,
@@ -713,9 +738,17 @@ class VirtualApplicationManager @Inject constructor() {
                     message = "ContentProvider $providerClassName failed: ${e.message ?: e.javaClass.simpleName}",
                     stackTrace = android.util.Log.getStackTraceString(e)
                 )
-                // Continue with remaining providers
             }
         }
+
+        return com.nextvm.core.model.ProviderInitReport(
+            instanceId = instanceId,
+            packageName = virtualContext.packageName,
+            attemptedCount = providers.size,
+            succeededProviders = succeeded,
+            skippedProviders = skipped,
+            failedProviders = failed
+        )
     }
 
     /**

@@ -61,6 +61,7 @@ import com.nextvm.feature.appmanager.AppManagerScreen
 import com.nextvm.feature.filemanager.FileManagerScreen
 import com.nextvm.feature.launcher.LauncherScreen
 import com.nextvm.feature.launcher.RecentAppsScreen
+import com.nextvm.feature.settings.CompatibilityDashboardScreen
 import com.nextvm.feature.settings.CrashDiagnosticsScreen
 import com.nextvm.feature.settings.DeviceProfilesScreen
 import com.nextvm.feature.settings.HostPermissionRationaleDialog
@@ -271,7 +272,8 @@ fun SecondSpaceApp(engine: VirtualEngine) {
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToDeviceProfiles = { navController.navigate("deviceprofiles") },
                     onNavigateToPermissions = { navController.navigate("permissions") },
-                    onNavigateToDiagnostics = { navController.navigate("diagnostics") }
+                    onNavigateToDiagnostics = { navController.navigate("diagnostics") },
+                    onNavigateToCompatibility = { navController.navigate("compatibility") }
                 )
             }
             composable("deviceprofiles") {
@@ -299,6 +301,12 @@ fun SecondSpaceApp(engine: VirtualEngine) {
                         navController.popBackStack()
                     },
                     initialReportId = pendingDiagReportId
+                )
+            }
+            composable("compatibility") {
+                CompatibilityDashboardScreen(
+                    engine = engine,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
         }

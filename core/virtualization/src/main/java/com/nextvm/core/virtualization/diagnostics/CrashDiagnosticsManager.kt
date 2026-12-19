@@ -267,7 +267,7 @@ class CrashDiagnosticsManager @Inject constructor() : CrashReportSink {
                     append(" (status=${info.status}, pss=${info.pss / 1024}MB)")
                 }
                 val note = if (traceSnippet.isBlank() && stage == CrashStage.NATIVE_CRASH) {
-                    "Android did not expose a native stack trace for this process exit."
+                    "NATIVE TRACE NOT PROVIDED BY ANDROID"
                 } else {
                     traceSnippet
                 }
@@ -473,6 +473,44 @@ class CrashDiagnosticsManager @Inject constructor() : CrashReportSink {
         else -> "Process Exit ($reason)"
     }
 
+    fun recordCameraFailure(
+        instanceId: String,
+        packageName: String,
+        appName: String,
+        message: String,
+        cause: Throwable? = null
+    ) {
+        recordCrash(
+            instanceId = instanceId,
+            packageName = packageName,
+            appName = appName,
+            stage = CrashStage.RUNTIME_UNCAUGHT,
+            exceptionClass = cause?.javaClass?.name ?: "CameraServiceFailure",
+            message = message,
+            stackTrace = cause?.let { android.util.Log.getStackTraceString(it) } ?: "",
+            processName = getCurrentProcessName()
+        )
+    }
+
+    fun recordFrameworkInitFailure(
+        instanceId: String,
+        packageName: String,
+        appName: String,
+        message: String,
+        cause: Throwable? = null
+    ) {
+        recordCrash(
+            instanceId = instanceId,
+            packageName = packageName,
+            appName = appName,
+            stage = CrashStage.BOOT_APPLICATION,
+            exceptionClass = cause?.javaClass?.name ?: "FrameworkInitFailure",
+            message = message,
+            stackTrace = cause?.let { android.util.Log.getStackTraceString(it) } ?: "",
+            processName = getCurrentProcessName()
+        )
+    }
+
     private fun getCurrentProcessName(): String {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -485,3 +523,8 @@ class CrashDiagnosticsManager @Inject constructor() : CrashReportSink {
         }
     }
 }
+
+/**
+ * Alias matching the VirtualCrashMonitor contract requested for Phase 9.
+ */
+typealias VirtualCrashMonitor = CrashDiagnosticsManager

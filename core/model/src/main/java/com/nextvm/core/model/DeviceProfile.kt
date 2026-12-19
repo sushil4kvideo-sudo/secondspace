@@ -47,7 +47,9 @@ data class DeviceProfile(
     val displayCapabilities: String = "6.3\" OLED, 120Hz, HDR10+",
     val isCustom: Boolean = false,
     val category: String = "Flagship",
-    val verifiedSource: String = "Official manufacturer specs / AOSP build descriptors"
+    val verifiedSource: String = "Official manufacturer specs / AOSP build descriptors",
+    val featureDeclarations: Map<String, String> = emptyMap(),
+    val cameraCapabilityProfile: String = ""
 )
 
 /**
@@ -155,6 +157,44 @@ object DeviceProfileCatalog {
         ),
 
         // === SAMSUNG ===
+        DeviceProfile(
+            id = "samsung_s25_ultra",
+            name = "Galaxy S25 Ultra",
+            manufacturer = "Samsung",
+            brand = "samsung",
+            model = "SM-S938B",
+            device = "pa3q",
+            product = "pa3qxxx",
+            board = "sun",
+            hardware = "qcom",
+            androidVersion = "15",
+            sdkInt = 35,
+            buildId = "AP3A.240905.015.A2",
+            fingerprint = "samsung/pa3qxxx/pa3q:15/AP3A.240905.015.A2/S938BXXU1AYB4:user/release-keys",
+            securityPatch = "2025-02-01",
+            screenWidthDp = 412,
+            screenHeightDp = 891,
+            resolutionPx = "1440 × 3120",
+            densityDpi = 560,
+            socName = "Qualcomm Snapdragon 8 Elite for Galaxy",
+            cpuArchitecture = "ARMv9.2-A (64-bit)",
+            cpuCores = "8 cores (2×Prime + 6×Performance)",
+            supportedAbis = listOf("arm64-v8a"),
+            gpuRenderer = "Qualcomm Adreno 830",
+            supportedGraphicsApis = "Vulkan 1.3, OpenGL ES 3.2",
+            displayCapabilities = "6.9\" Dynamic LTPO AMOLED 2X, 1–120Hz, HDR10+",
+            verifiedSource = "Public SM-S938B specs (application-visible metadata only; physical host hardware unchanged)",
+            featureDeclarations = mapOf(
+                "SEC_FLOATING_FEATURE_FRAMEWORK_SUPPORT_ONEUI" to "7.0",
+                "SEC_FLOATING_FEATURE_CAMERA_SUPPORT_WIDE_LENS" to "TRUE",
+                "SEC_FLOATING_FEATURE_CAMERA_SUPPORT_ULTRA_WIDE" to "TRUE",
+                "SEC_FLOATING_FEATURE_CAMERA_SUPPORT_TELE" to "TRUE",
+                "SEC_FLOATING_FEATURE_CAMERA_SUPPORT_NIGHT_MODE" to "TRUE",
+                "SEC_FLOATING_FEATURE_CAMERA_SUPPORT_PRO_MODE" to "TRUE",
+                "SEC_FLOATING_FEATURE_CAMERA_CONFIG_CAMCORDER_MODE" to "host-dynamic"
+            ),
+            cameraCapabilityProfile = "Dynamic Camera2 bridge (only features exposed by physical host hardware report PASS)"
+        ),
         DeviceProfile(
             id = "samsung_s24_ultra",
             name = "Galaxy S24 Ultra",

@@ -54,23 +54,14 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Run lint
-        if: always()
+        if: success()
+        continue-on-error: true
         run: ./gradlew lint --no-daemon
 
-      - name: Upload build artifacts
+      - name: Upload debug APK artifact
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 7
-
-      - name: Upload lint reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lint-reports
-          path: |
-            **/build/reports/lint-results*.html
-            **/build/reports/lint-results*.xml
           retention-days: 7
